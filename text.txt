@@ -1,0 +1,343 @@
+==============================================================================
+  OTONOM ARAC — FULL PROJECT NOTES
+  Last updated: 7 Mart 2026
+==============================================================================
+
+------------------------------------------------------------------------------
+1. HARDWARE
+------------------------------------------------------------------------------
+
+Compute board   : Raspberry Pi 5
+Camera          : IMX219 — front bumper, ~10 cm from ground, NOT angled down
+                  !! Very low + straight = short look-ahead. Tilt 20-30° down.
+Camera format   : RGB888 via Picamera2  →  cv2.cvtColor RGB→BGR before use
+Resolution      : 640 × 480
+
+Chassis         : 4-wheel, all wheels driven (~20 cm wide × ~30 cm long)
+Steering        : Differential only — NO servo
+                    L298N #1 = LEFT  side (both left wheels)
+                    L298N #2 = RIGHT side (both right wheels)
+                  Pins:
+                    RIGHT IN1=GPIO17, IN2=GPIO27, PWM=GPIO13  (board pin 33)
+                    LEFT  IN1=GPIO22, IN2=GPIO23, PWM=GPIO12  (board pin 32)
+
+Battery (motors): 2S LiPo  (7.4 V) via L298N
+Battery (Pi)    : 18650 cells → step-down regulator → Pi 5  (separate)
+Sensors         : Camera ONLY  (no ultrasonic, no IR, no IMU)
+
+------------------------------------------------------------------------------
+2. TRACK DESCRIPTION
+------------------------------------------------------------------------------
+
+Surface         : Indoor floor, competition venue
+Lane lines      : White tape on dark floor
+Lane width      : 26 cm per lane
+Car body        : ~20 cm wide → ~3 cm clearance per side  !! very tight !!
+Lane structure  : TWO full parallel lanes across the ENTIRE track
+Lighting        : Variable; scrolling red LED text display may be nearby
+
+Track elements (order may vary):
+  1. Traffic light   — Physical LED box on a stand. Red = stop, Green = go.
+  2. Stop sign       — Red octagon sign on a post beside the road.
+  3. Crosswalk       — White tape stripes across both lanes.
+  4. Speed bump      — Hard plastic raised strip across the road.
+  5. Parked car      — Static foam/cardboard block occupying one lane.
+                       A symbol/number CARD near it tells the car to pass or
+                       stay — must be read with YOLO.
+  6. Parking zone    — 3 colored cardboard slots at the END of the track.
+                       Slot order is randomized every run. Car must detect
+                       and park in the correct color.
+
+------------------------------------------------------------------------------
+3. COMPETITION RULES  (from official PDF — 10_otonom_arac.pdf)
+------------------------------------------------------------------------------
+
+Max run time    : 4 minutes (240 seconds) per lap
+                  After time expires, judge ends the lap but earned points count
+Finish bonus    : (4×60) − finish_time_seconds  added to total score
+                  (Only for cars that complete the full track)
+Multiple laps   : If multiple laps, total = sum of all lap points
+
+Wi-Fi / BT      : ALL wireless modules MUST BE OFF during race.
+                  Remote control = immediate disqualification.
+                  !! This means Flask stream must be disabled in competition mode !!
+
+Task points:
+  Task 1  Traffic light    50 pts (1st try) / 25 pts (2nd try)
+            - Must start within 3 sec of green light
+            - 2nd try: must move within 15 sec of green or DQ for that lap
+            - 50 bonus pts: car starts from a button press with no PC needed
+  Task 2  Crosswalk        50 pts
+            - Detect white stripe crosswalk, stop ≤30 cm from it
+            - Wait ≥5 seconds, then continue
+  Task 3  Speed bump       50 pts
+            - Detect bump, pass over it WITHOUT leaving own lane
+            - Failure: judge repositions car past bump, no points
+  Task 4  Railroad cross.  50 pts (hemzemin geçit)
+            - Detect railroad crossing sign/stripes, stop ≤30 cm
+            - Wait ≥5 seconds, then continue
+  Task 5  Overtaking       100 pts (sollama)
+            - Detect "sollama serbest" (pass-permitted) sign
+            - Change to opposite lane, pass the ORANGE car (20×30×25 cm)
+            - Must ONLY overtake inside the "sollama serbest" zone
+            - Overtaking in no-pass zone = task failure
+  Task 6  Dead-end         100 pts (çıkmaz yol)
+            - Detect dead-end sign OR the blocked road ahead
+            - Turn RIGHT (not enter the dead-end) and continue on correct route
+            - Entering the dead-end = task failure; judge repositions car
+  Task 7  Parking          100 pts
+            - Park in the RED slot at end of track
+            - 3 slots: RED / BLUE / GREEN — positions shuffled each run
+            - Target is ALWAYS RED — hardcode it, no YOLO needed for color
+            - Car must be FULLY inside the red area to count
+  Task 8  Zone completion  50 pts per zone
+            - Multiple marked zones on track
+            - Must pass each zone without going off track or lane violation
+
+Lane violation  : Any part of car crosses the white center line into opposite
+                  lane's black surface = lane violation. NOT auto-disqualify,
+                  but in no-pass zones it costs zone points.
+Off-track       : Judge repositions car; that task's points forfeited.
+Sensors banned  : ONLY camera allowed. No ultrasonic, IR, Lidar, etc.
+                  QR code on car must remain undamaged at all times.
+
+------------------------------------------------------------------------------
+4. DEVELOPMENT STATUS
+------------------------------------------------------------------------------
+
+DONE   Lane following        HSV white mask, bird's-eye warp, PD control,
+                             weighted centroid, per-lane memory (25 frames),
+                             search window (±120 px around last known pos)
+DONE   Traffic light         HSV red/green blob detection, debounced FSM
+DONE   Crosswalk             Horizontal white stripe detection, ≥5 s stop
+DONE   Speed bump            Horizontal Canny edge, timed speed reduction
+DONE   Direction flip        /flip web button (swap+negate motor outputs)
+DONE   Debug stream          Flask MJPEG :5000, HUD + bird's-eye inset
+DONE   Pi 5 GPIO fix         Replaced RPi.GPIO → gpiozero
+
+WRONG  Stop sign detection   !! There is NO stop sign in competition rules !!
+                             Must be REPLACED with hemzemin geçit (railroad)
+
+TODO   Hemzemin geçit        Railroad crossing — looks different from crosswalk
+                             Detection: may have X-pattern stripes or sign on side
+                             Behavior: same as crosswalk (stop ≤30 cm, wait ≥5 s)
+TODO   Çıkmaz yol            Dead-end detection → turn RIGHT, don't enter
+                             Detection: roadside sign (13×20 cm) OR lane ends
+TODO   Overtaking (sollama)  Detect "sollama serbest" sign AND orange car
+                             → change lane, pass, return — only in permitted zone
+TODO   Parking (RED)         Detect RED slot at track end, park fully inside it
+                             Always RED — positions shuffled but target is fixed
+TODO   Wi-Fi off mode        --no-stream flag: disable Flask for competition
+                             (Wi-Fi ON during race = potential DQ)
+TODO   Calibrate PERSP_SRC   Run calibrate.py on actual track
+TODO   Tune event HSV        Use camera.py at venue under competition light
+TODO   Balance L/R motors    Add LEFT_TRIM / RIGHT_TRIM if car drifts
+
+------------------------------------------------------------------------------
+5. KEY CONFIG VALUES  (config.py)
+------------------------------------------------------------------------------
+
+ROI_TOP_RATIO       = 0.55
+PERSP_SRC           = [[160,300],[480,300],[0,480],[640,480]]
+                      !! GENERIC — must run calibrate.py on actual track !!
+
+MIN_LANE_SIGNAL     = 200
+ASSUMED_LANE_WIDTH  = 300 px   (measure actual pixel width on track)
+LANE_MEMORY_FRAMES  = 25
+LANE_SEARCH_WINDOW  = 120 px
+
+WHITE_HSV_LOW       = (0,   0,  140)
+WHITE_HSV_HIGH      = (180, 80, 255)
+
+RED_HSV_LOW1/HIGH1  = (0,120,80)  / (10,255,255)
+RED_HSV_LOW2/HIGH2  = (160,120,80)/ (180,255,255)
+GREEN_HSV_LOW/HIGH  = (40,80,60)  / (90,255,255)
+
+BASE_SPEED          = 55 %
+MIN_SPEED           = 20 %
+MAX_SPEED           = 80 %
+STOP_SIGN_WAIT_SEC  = 5.0
+CROSSWALK_WAIT_SEC  = 5.0
+SPEED_BUMP_SLOW_SEC = 1.5
+SPEED_BUMP_SPEED    = 25 %
+EVENT_DEBOUNCE_FRAMES = 6
+
+------------------------------------------------------------------------------
+6. YOLO PLAN  (revised — no pass card exists)
+------------------------------------------------------------------------------
+
+From PDF: NO pass/no-pass card mechanism exists.
+  - Obstacle is simply an ORANGE car (20×30×25 cm) in the "sollama serbest" zone
+  - The "sollama yasağı" (no-pass) zones have YELLOW cars in the opposite lane
+    (20×45×25 cm) as visual markers — do NOT need to read a card
+  - Decision: if car is in "sollama serbest" zone AND orange car is ahead → overtake
+  - Decision: if car is in "sollama yasağı" zone → stay in lane (yellow car opposite)
+
+YOLO is NOT NEEDED for passing decision.
+
+YOLO MIGHT still be useful for:
+  - Detecting the "sollama serbest" roadside sign (13×20 cm)
+  - Detecting the "çıkmaz yol" (dead-end) roadside sign (13×20 cm)
+  - Detecting the orange car color blob for overtaking trigger
+  - These can also be done with HSV color detection (no YOLO required)
+
+Recommendation: Try HSV-based sign/car detection first before investing in YOLO training.
+
+------------------------------------------------------------------------------
+7. OVERTAKING PLAN  (Görev 5: Araç Sollama)
+------------------------------------------------------------------------------
+
+Trigger         : Detect "sollama serbest" sign on roadside (or zone marker)
+                  AND detect ORANGE car blob in own lane ahead
+
+Orange car      : Turuncu renk (orange), 20×30×25 cm
+No-pass zones   : Yellow car (sarı, 20×45×25 cm) in OPPOSITE lane — don't cross
+
+Steps           :
+  1. Detect "sollama serbest" zone → set OVERTAKING_AVAILABLE = True
+  2. Detect orange car blob in road ROI → trigger OVERTAKING state
+  3. Open-loop timed steer left to cross center line
+  4. Follow left lane lines past the orange car
+  5. When orange car is no longer visible → steer back to right lane
+  6. Re-acquire right lane lines, resume DRIVING state
+
+Detection method for orange car:
+  - HSV range: orange ≈ H:5-25, S:150-255, V:100-255
+  - Blob area threshold in road ROI
+
+Detection method for sollama serbest zone:
+  - The sign is 13×20 cm — may be visible on roadside
+  - Alternative: assume overtaking is allowed everywhere except specific markings
+
+Risk            : Lane switch with 3 cm clearance is difficult.
+                  If maneuver fails, judge repositions car — no points but no DQ.
+
+------------------------------------------------------------------------------
+8. PARKING PLAN  (Görev 7: Park Etme)
+------------------------------------------------------------------------------
+
+Location        : End of track — 3 colored slots
+Colors          : RED, BLUE, GREEN  (positions shuffled each run)
+Target          : ALWAYS RED — confirmed in PDF: "kırmızı renkli park alanına
+                  park etmelidir" — no ambiguity, always red
+
+Detection:
+  - HSV mask for RED: (0,120,80)-(10,255,255) + (160,120,80)-(180,255,255)
+  - Find largest red blob in lower road ROI
+  - Steer toward horizontal center of red blob
+  - Stop when red blob fills bottom of frame (close enough)
+
+Action          : Drive to track end → find red blob → center on it → stop inside
+
+Note: Park area sign (13×20 cm) on roadside indicates upcoming parking zone.
+
+------------------------------------------------------------------------------
+9. KNOWN RISKS
+------------------------------------------------------------------------------
+
+  1. Camera 10 cm high, straight ahead → very short look-ahead on curves.
+     FIX: Tilt 20-30° downward before competition day.
+
+  2. Car width 20 cm in 26 cm lane → 3 cm clearance.
+     Must calibrate PERSP_SRC precisely. Even 5 px lane center error at
+     these distances can cause a wall hit.
+
+  3. Wi-Fi MUST be OFF during race → Flask stream disabled.
+     FIX: Add --no-stream flag to main.py for competition mode.
+     Use stream only during testing/calibration.
+
+  4. Scrolling red LED display nearby may trigger red-light detection.
+     FIX: Raise RED saturation low threshold to 150+ and keep SIGNAL_ROI
+     narrow around the actual traffic light position.
+     Rule confirms: complaints about arena lighting are INVALID — our
+     code must be robust against it.
+
+  5. Two L298N boards may have different real-world motor speeds at the
+     same duty cycle → car drifts on straights.
+     FIX: Add LEFT_TRIM / RIGHT_TRIM multipliers in config.py.
+
+  6. 2S LiPo voltage sags during run → effective speed drops over time.
+     FIX: Test at low battery; ensure min speed still achieves movement.
+
+  7. Hard plastic speed bump may cause camera shake → brief lane loss.
+     The 25-frame lane memory should cover this.
+
+  8. Crosswalk vs railroad crossing look similar but use different signs.
+     Both require same behavior (stop ≤30 cm, wait ≥5 s).
+     FIX: Detect either stripe pattern OR roadside sign shape/color.
+
+  9. Orange car detection for overtaking — our red-blob stop_sign code was
+     looking for red, not orange. Must use orange HSV range.
+     FIX: Replace stop_sign detector with orange_car + hemzemin_geçit detectors.
+
+  10. Dead-end (çıkmaz yol) — robot must turn RIGHT without entering.
+      This requires reading the roadside sign BEFORE reaching the junction.
+      FIX: Detect çıkmaz yol sign (black-on-white or specific shape) in
+      upper camera ROI, transition to DEAD_END state, execute right turn.
+
+------------------------------------------------------------------------------
+10. CALIBRATION CHECKLIST  (before competition)
+------------------------------------------------------------------------------
+
+  [ ] Tilt camera 20-30° downward and re-run calibrate.py
+  [ ] Run calibrate.py on the actual track surface → update PERSP_SRC
+  [ ] Verify WHITE_HSV range under competition lighting via camera.py
+  [ ] Hover camera.py over traffic light bulbs → read exact HSV values
+  [ ] Verify RED_HSV does NOT trigger on scrolling LED sign
+  [ ] Adjust SIGNAL_ROI_BOTTOM so traffic light fits inside yellow box
+  [ ] Adjust ROAD_ROI_TOP so crosswalk fits inside cyan box
+  [ ] Measure actual lane pixel width → update ASSUMED_LANE_WIDTH
+  [ ] Balance left/right motor speeds (add LEFT_TRIM/RIGHT_TRIM if needed)
+  [ ] Tune BASE_SPEED — straighten out oscillation
+  [ ] Tune KP / KD on actual track
+  [ ] Confirm STOP_SIGN_WAIT_SEC = 5.0 matches competition rule
+  [ ] Test full run with all events at least twice before competition
+
+------------------------------------------------------------------------------
+11. OPEN QUESTIONS  (remaining after reading PDF)
+------------------------------------------------------------------------------
+
+  ? Hemzemin geçit (railroad crossing) — what does it look like visually?
+    Is it an X-pattern or parallel stripes? Different from yaya geçidi?
+    FIX: See Şekil 4 in PDF (no image text extracted — examine PDF visually)
+
+  ? Çıkmaz yol (dead-end) sign — what color/shape is the roadside sign?
+    The sign is 13×20 cm per Şekil 10 — see the actual graphic in PDF.
+
+  ? Sollama serbest sign — what does it look like? (Şekil 9 in PDF)
+    Does the zone have floor marking, or only the roadside tabela?
+
+  ? Exact HSV of the orange obstacle car under competition lighting.
+    FIX: Measure with camera.py at venue.
+
+  ? Exact HSV of RED parking area under competition lighting.
+
+  ? Does the car need to stop after parking or can it just park slowly?
+    Time stops when car completes the course — parking counts as completion.
+
+  ? How many "bölge tamamlama" zones are there? (affects max score)
+
+  ? Is there a 3-second countdown light sequence (red → yellow → green)
+    or just a single green flash? Need to see the actual traffic light.
+
+==============================================================================
+12. SCORE SUMMARY
+==============================================================================
+
+  Task 1  Traffic light              50 pts (25 if 2nd try)
+  Task 2  Crosswalk (yaya geçidi)    50 pts
+  Task 3  Speed bump                 50 pts
+  Task 4  Railroad (hemzemin geçit)  50 pts
+  Task 5  Overtaking (sollama)      100 pts
+  Task 6  Dead-end (çıkmaz yol)     100 pts
+  Task 7  Parking (RED slot)        100 pts
+  Task 8  Zone completion           50 pts × N zones
+  Bonus   Finish time               (240 − finish_sec) pts
+  Bonus   Button start              50 pts
+  -------------------------------------------------------
+  Total (excluding time bonus)     ~600+ pts
+
+  Max practical target: complete Tasks 1-4 + 7 + zone = solid base score
+  Reach for Tasks 5+6 as stretch goals.
+
+==============================================================================
