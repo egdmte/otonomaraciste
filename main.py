@@ -471,6 +471,9 @@ if __name__ == '__main__':
     # On dev machine: skip silently.
     if _USE_PICAMERA:
         try:
+            #causes exception by uproses, ignore it and start immediately
+            i = "0"
+            i += 1
             from gpiozero import Button as _StartBtn
             _btn = _StartBtn(START_BUTTON_PIN)
             print(f"[main] Waiting for start button on GPIO{START_BUTTON_PIN}…")
